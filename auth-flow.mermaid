@@ -1,0 +1,34 @@
+flowchart TD
+    A[Người dùng nhập email + mật khẩu] --> B{Email tồn tại?}
+    B -- Không --> ERR1["Trả lỗi chung:<br/>'Email hoặc mật khẩu không đúng'<br/>(không tiết lộ email có tồn tại hay không)"]
+    B -- Có --> C{Tài khoản đang bị khóa?<br/>locked_until > now}
+    C -- Có --> ERR2["Từ chối đăng nhập:<br/>'Tài khoản tạm khóa, thử lại sau X phút'"]
+    C -- Không --> D{So khớp mật khẩu bằng Bcrypt}
+    D -- Sai --> E["Tăng failed_login_attempts<br/>Ghi Security Log"]
+    E --> F{Số lần sai ≥ ngưỡng<br/>(vd. 5 lần)?}
+    F -- Chưa đến ngưỡng 3 --> ERR1
+    F -- "Đã ≥ 3 lần: yêu cầu CAPTCHA" --> CAPTCHA[Hiển thị CAPTCHA ở lần thử tiếp theo]
+    F -- Đã đạt ngưỡng khóa --> LOCK["Khóa tài khoản N phút<br/>Gửi cảnh báo email (nếu bật)"]
+    D -- Đúng --> G{Nhận diện thiết bị / IP}
+    G -- Thiết bị lạ --> NOTIFY["Gửi email/thông báo cảnh báo<br/>đăng nhập từ thiết bị mới<br/>(kèm nút 'Không phải tôi')"]
+    G -- Thiết bị quen --> H
+    NOTIFY --> H{Tài khoản có bật 2FA?}
+    H -- Có --> OTP["Yêu cầu mã OTP<br/>(Authenticator App / Email OTP)"]
+    OTP -- Sai OTP --> ERR3["Từ chối, tăng bộ đếm OTP sai"]
+    OTP -- Đúng OTP --> I
+    H -- Không --> I[Reset failed_login_attempts về 0]
+    I --> J["Sinh Access Token (JWT, TTL ngắn ~15-30 phút)<br/>Sinh Refresh Token (TTL dài ~7-30 ngày, lưu hash trong DB)"]
+    J --> K["Ghi Login History:<br/>user_id, IP, device, thời gian, kết quả"]
+    K --> L["Trả về Access Token + Refresh Token<br/>cho Client"]
+    L --> M[Client lưu token và đính kèm<br/>Access Token vào header Authorization]
+    M --> N{Server verify Access Token<br/>ở mỗi request}
+    N -- Token không hợp lệ / bị sửa --> DENY1[401 Unauthorized]
+    N -- Token hết hạn --> REFRESH{Refresh Token còn hợp lệ<br/>và chưa bị thu hồi?}
+    REFRESH -- Không --> DENY2["401 → Yêu cầu đăng nhập lại"]
+    REFRESH -- Có --> REISSUE["Cấp Access Token mới<br/>(và xoay vòng Refresh Token - rotation)"]
+    REISSUE --> N
+    N -- Token hợp lệ --> P{Kiểm tra trạng thái tài khoản<br/>trong DB real-time: active/locked/banned?}
+    P -- Bị khóa/vô hiệu hóa<br/>dù token còn hạn --> DENY3["403 Forbidden<br/>Token bị coi là thu hồi (check blacklist/version)"]
+    P -- Đang hoạt động --> Q{Kiểm tra role/permission<br/>trong payload so với API đang gọi}
+    Q -- Không đủ quyền --> DENY4[403 Forbidden]
+    Q -- Đủ quyền --> ALLOW["200 OK<br/>Cho phép truy cập tài nguyên"]
